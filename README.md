@@ -7,9 +7,7 @@ A platform-agnostic, defensive automation workflow built in **n8n** that prevent
 
 ---
 
-## Architecture
 
-![Workflow Architecture](architecture.png)
 
 1. **`Webhook` (Trigger)**  
    Receives raw, unvalidated `POST` payloads containing lead details (e.g., messy casing, unformatted phone numbers, missing fields).
