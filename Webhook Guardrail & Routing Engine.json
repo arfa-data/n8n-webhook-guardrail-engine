@@ -1,0 +1,200 @@
+{
+  "name": "Webhook Guardrail & Routing Engine",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "day1-guardrail",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "position": [
+        0,
+        0
+      ],
+      "id": "b2ef3f2f-8096-4dd4-a882-02397fa56bb1",
+      "name": "Webhook",
+      "webhookId": "2bffb5b2-5461-4a72-8498-bad6b973015f"
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst reasons = [];\nif (!item.email) reasons.push(\"missing_email\");\nif (!item.is_valid_phone) reasons.push(\"invalid_or_missing_phone_e164\");\n\nreturn [{\n  json: {\n    ...item,\n    quarantine_status: \"NEEDS_REVIEW\",\n    failure_reasons: reasons,\n    quarantined_at: new Date().toISOString()\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        96
+      ],
+      "id": "52a36f05-61d1-418d-9d0b-4a68cd2f95e3",
+      "name": "Quarantine Payload"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://httpbin.org/post",
+        "sendBody": true,
+        "contentType": "=json",
+        "specifyBody": "json",
+        "bodyParameters": {
+          "parameters": [
+            {}
+          ]
+        },
+        "jsonBody": "={\n  \"idempotency_key\": \"{{ $json.idempotency_key }}\",\n  \"full_name\": \"{{ $json.full_name }}\",\n  \"email\": \"{{ $json.email }}\",\n  \"phone_e164\": \"{{ $json.phone_e164 }}\",\n  \"property\": \"{{ $json.property }}\",\n  \"budget\": \"{{ $json.budget }}\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        672,
+        -96
+      ],
+      "id": "f15e5881-b76d-4fa8-91db-54d0196e91b8",
+      "name": "Dispatch to CRM / Dialer (Mock)",
+      "retryOnFail": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const err = $input.first().json;\nconst prev = $(\"Normalize & Idempotency\").first()?.json || {};\n\nreturn [\n  {\n    json: {\n      alert_type: \"DISPATCH_RETRY_EXHAUSTED\",\n      idempotency_key: prev.idempotency_key || null,\n      email: prev.email || null,\n      error_message: err.error || err.message || \"HTTP request failed\",\n      logged_at: new Date().toISOString()\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        0
+      ],
+      "id": "c6a4bfff-abd7-4613-b201-b540e088b77b",
+      "name": "Fallback Alert Log"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json.body || $input.first().json;\n\n// 1. Clean Name (Title Case & trim spaces)\nconst fullName = (raw.name || \"Unknown Lead\")\n  .trim()\n  .replace(/\\s+/g, \" \")\n  .toLowerCase()\n  .replace(/\\b\\w/g, (c) => c.toUpperCase());\n\n// 2. Clean Email\nconst email = (raw.email || \"\").trim().toLowerCase();\n\n// 3. Strip extensions & format phone to strict E.164\nconst cleanPhoneRaw = String(raw.phone || \"\").split(/ext|x/i)[0];\nconst digits = cleanPhoneRaw.replace(/\\D/g, \"\");\nlet phoneE164 = null;\nif (digits.length === 10) phoneE164 = `+1${digits}`;\nelse if (digits.length === 11 && digits.startsWith(\"1\")) phoneE164 = `+${digits}`;\n\n// 4. Generate Deterministic Idempotency Key (blocks duplicate webhook retries)\nconst propertySlug = (raw.property || \"general\")\n  .toLowerCase()\n  .replace(/[^a-z0-9]/g, \"\");\nconst idempotencyKey = `${email || phoneE164}_${propertySlug}`;\n\nreturn [\n  {\n    json: {\n      idempotency_key: idempotencyKey,\n      full_name: fullName,\n      email,\n      phone_e164: phoneE164,\n      is_valid_phone: Boolean(phoneE164),\n      property: (raw.property || \"\").trim(),\n      budget: (raw.budget || \"Not Specified\").trim(),\n      ready_for_crm_sync: Boolean(email && phoneE164)\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ],
+      "id": "aa1d9569-01d1-481e-8372-90d8dfcf0aad",
+      "name": "Normalize & Idempotency"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "2ec72c60-ae02-4471-8e17-e9f702556c92",
+              "leftValue": "={{ $json.ready_for_crm_sync }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        448,
+        0
+      ],
+      "id": "01cae627-0e54-4f5e-b8dc-605a96696119",
+      "name": "Gate: Ready for Sync?"
+    }
+  ],
+  "pinData": {
+    "Webhook": [
+      {
+        "json": {
+          "body": {
+            "name": "   aLi   kHaN  ",
+            "phone": "(555) 234-5678 ext 9",
+            "email": "ALI.KHAN@GMAIL.COM ",
+            "property": "123 Oak St, Austin",
+            "budget": "$450k"
+          }
+        }
+      }
+    ]
+  },
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Normalize & Idempotency",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dispatch to CRM / Dialer (Mock)": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Fallback Alert Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize & Idempotency": {
+      "main": [
+        [
+          {
+            "node": "Gate: Ready for Sync?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gate: Ready for Sync?": {
+      "main": [
+        [
+          {
+            "node": "Dispatch to CRM / Dialer (Mock)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Quarantine Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "ae8f76ed-9753-45a4-9b39-3c141db16569",
+  "meta": {
+    "instanceId": "3fbf099ef76ab40c2e65a1f1f0381954909f975e75c42cda177f514d873185c6"
+  },
+  "nodeGroups": [],
+  "id": "0rOuwqzze1PQHXOQ",
+  "tags": []
+}
